@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<!--
+  ╔══════════════════════════════════════════════════════════════╗
+  ║  Sphere 3D — Single File App                                 ║
+  ║  Abra no Chrome ou Edge. Sem instalação, sem Node.js.        ║
+  ╚══════════════════════════════════════════════════════════════╝
+-->
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Space 3D</title>
+
+  <!-- Three.js via CDN (módulo ES) -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js"
+    }
+  }
+  </script>
+
+  <!-- MediaPipe (camera + hands) -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"               crossorigin="anonymous"></script>
+
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%; height: 100%;
+      background: #000;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+
+    #canvas-container {
+      position: fixed; inset: 0;
+    }
+
+    /* ── Status panel ── */
+    #status-panel {
+      position: fixed;
+      top: 20px; left: 20px;
+      color: rgba(255,255,255,0.9);
+      font-size: 12px;
+      background: rgba(0,0,0,0.75);
+      padding: 15px;
+      border-radius: 10px;
+      border: 2px solid rgba(255,255,255,0.3);
+      max-width: 290px;
+      z-index: 10;
+      transition: border-color .3s;
+    }
+    #status-panel.detected { border-color: #00ff00; }
+
+    #status-title {
+      font-size: 14px;
+      font-weight: bold;
+      color: #ff6b6b;
+      margin-bottom: 8px;
+      transition: color .3s;
+    }
+    #status-panel.detected #status-title { color: #00ff00; }
+
+    #coord-line  { font-size: 11px; color: #00ff00; margin-bottom: 4px; display: none; }
+    #hand-hint   {
+      font-size: 11px;
+      background: rgba(0,255,0,.15);
+      border-radius: 5px;
+      padding: 6px 8px;
+      color: #00ff00;
+      font-weight: bold;
+      margin: 8px 0 0;
+      display: none;
+    }
+    #tips {
+      margin-top: 10px;
+      font-size: 11px;
+      opacity: .8;
+      line-height: 1.8;
+    }
+    #debug-btn {
+      margin-top: 8px;
+      background: rgba(255,255,255,.1);
+      color: #fff;
+      border: 1px solid rgba(255,255,255,.3);
+      padding: 5px 10px;
+      border-radius: 5px;
+      cursor: pointer;
+      font-size: 10px;
+    }
+    #debug-btn.active { background: rgba(0,255,0,.3); }
+
+    /* ── Shape / zoom / rotation controls ── */
+    #controls {
+      position: fixed;
+      bottom: 60px; left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    .shape-btn {
+      background: rgba(255,255,255,.1);
+      color: #fff;
+      border: none;
+      padding: 10px 25px;
+      border-radius: 20px;
+      cursor: pointer;
+      font-weight: bold;
+      font-size: 13px;
+      transition: background .25s, color .25s;
+    }
+    .shape-btn.active {
+      background: #ffdf7e;
+      color: #000;
+    }
+    .shape-btn:hover:not(.active) { background: rgba(255,255,255,.2); }
+
+    .icon-btn {
+      background: rgba(255,255,255,.1);
+      color: #fff;
+      border: none;
+      padding: 10px 15px;
+      border-radius: 20px;
+      cursor: pointer;
+      font-size: 18px;
+      font-weight: bold;
+      line-height: 1;
+      transition: background .25s;
+    }
+    .icon-btn:hover { background: rgba(255,255,255,.2); }
+
+    .btn-group { display: flex; gap: 5px; margin-left: 20px; }
+
+    /* ── Finger tracker dot ── */
+    #finger-dot {
+      position: fixed;
+      width: 20px; height: 20px;
+      border-radius: 50%;
+      background: rgba(0,255,0,.5);
+      border: 2px solid #00ff00;
+      pointer-events: none;
+      z-index: 20;
+      transform: translate(-50%, -50%);
+      transition: left .08s, top .08s;
+      display: none;
+    }
+
+    /* ── Debug video ── */
+    #debug-video {
+      display: none;
+      position: fixed;
+      top: 20px; right: 20px;
+      width: 200px; height: 150px;
+      border: 2px solid #00ff00;
+      border-radius: 10px;
+      z-index: 15;
+    }
+
+    /* ── Footer ── */
+    #footer {
+      position: fixed;
+      bottom: 10px; left: 50%;
+      transform: translateX(-50%);
+      z-index: 10;
+      opacity: .7;
+      transition: opacity .3s;
+    }
+    #footer:hover { opacity: 1; }
+    #footer span {
+      color: rgba(255,255,255,.8);
+      font-size: 12px;
+      letter-spacing: 0.05em;
+    }
+
+    /* ── Responsive ── */
+    @media (max-width: 600px) {
+      #controls { bottom: 45px; gap: 6px; }
+      .shape-btn { padding: 7px 14px; font-size: 11px; }
+      .icon-btn  { padding: 7px 11px; font-size: 15px; }
+      .btn-group { margin-left: 8px; }
+      #status-panel { max-width: 240px; font-size: 10px; padding: 10px; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- Three.js canvas goes here -->
+<div id="canvas-container"></div>
+
+<!-- Finger dot -->
+<div id="finger-dot"></div>
+
+<!-- Debug video -->
+<video id="debug-video" autoplay playsinline muted></video>
+
+<!-- Status panel -->
+<div id="status-panel">
+  <div id="status-title">○  Inicializando...</div>
+  <div id="coord-line"></div>
+  <div id="hand-hint">✋ Mão detectada! Mova para interagir</div>
+  <div id="tips">
+    • Scroll / botões +− para zoom<br>
+    • Pinçar polegar + indicador → zoom<br>
+    • Mover mão esq/dir → rotação<br>
+    • ↶ ↷ para rotação precisa<br>
+    <button id="debug-btn">Mostrar câmera</button>
+  </div>
+</div>
+
+<!-- Shape + zoom + rotation buttons -->
+<div id="controls">
+  <button class="shape-btn active" data-shape="SATURN">SATURNO</button>
+  <button class="shape-btn"        data-shape="HEART">CORAÇÃO</button>
+  <button class="shape-btn"        data-shape="SPHERE">ESFERA</button>
+
+  <div class="btn-group">
+    <button class="icon-btn" id="zoom-out">−</button>
+    <button class="icon-btn" id="zoom-in">+</button>
+  </div>
+
+  <div class="btn-group">
+    <button class="icon-btn" id="rot-left"  title="Rotate left">↶</button>
+    <button class="icon-btn" id="rot-right" title="Rotate right">↷</button>
+  </div>
+</div>
+
+<!-- Footer -->
+<div id="footer">
+  <span>Feito por Davi Makarov</span>
+</div>
+
+<!-- ════════════════════════════════════════════════════════════════
+     Main application script (ES module — uses importmap for Three.js)
+     ════════════════════════════════════════════════════════════════ -->
+<script type="module">
+import * as THREE from 'three';
+
+// ══════════════════════════════════════════════════════════════════
+//  Constants
+// ══════════════════════════════════════════════════════════════════
+const COUNT = 15000;
+
+// ══════════════════════════════════════════════════════════════════
+//  State
+// ══════════════════════════════════════════════════════════════════
+let currentShape   = 'SATURN';
+let targetZoom     = 15;
+let currentZoom    = 15;
+let rotationAngle  = 0;
+let handPos        = null;
+let handDetected   = false;
+
+let prevPinchDist  = null;
+let prevHandX      = null;
+
+// ══════════════════════════════════════════════════════════════════
+//  Three.js setup
+// ══════════════════════════════════════════════════════════════════
+const container = document.getElementById('canvas-container');
+
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setClearColor(0x000000, 1);
+container.appendChild(renderer.domElement);
+
+const scene  = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 1000);
+camera.position.z = targetZoom;
+
+window.addEventListener('resize', () => {
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+});
+
+// ══════════════════════════════════════════════════════════════════
+//  Shape generator  (exact same math as the original React app)
+// ══════════════════════════════════════════════════════════════════
+function generateShape(shape) {
+  const pos = new Float32Array(COUNT * 3);
+  for (let i = 0; i < COUNT; i++) {
+    const i3 = i * 3;
+    let x, y, z;
+    if (shape === 'SATURN') {
+      if (i < COUNT * 0.6) {
+        const phi   = Math.acos(2 * Math.random() - 1);
+        const theta = Math.random() * Math.PI * 2;
+        x = 2.5 * Math.sin(phi) * Math.cos(theta);
+        y = 2.5 * Math.sin(phi) * Math.sin(theta);
+        z = 2.5 * Math.cos(phi);
+      } else {
+        const angle = Math.random() * Math.PI * 2;
+        const r     = 3.5 + Math.random() * 1.5;
+        x = Math.cos(angle) * r;
+        y = Math.sin(angle) * r * 0.2;
+        z = Math.sin(angle) * r;
+      }
+    } else if (shape === 'HEART') {
+      const t = Math.random() * Math.PI * 2;
+      x = 0.2 * (16 * Math.pow(Math.sin(t), 3));
+      y = 0.2 * (13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t));
+      z = (Math.random() - 0.5) * 1.5;
+    } else { // SPHERE
+      const phi   = Math.acos(2 * Math.random() - 1);
+      const theta = Math.random() * Math.PI * 2;
+      x = 3.5 * Math.sin(phi) * Math.cos(theta);
+      y = 3.5 * Math.sin(phi) * Math.sin(theta);
+      z = 3.5 * Math.cos(phi);
+    }
+    pos[i3] = x; pos[i3+1] = y; pos[i3+2] = z;
+  }
+  return pos;
+}
+
+// ══════════════════════════════════════════════════════════════════
+//  Particle system
+// ══════════════════════════════════════════════════════════════════
+let targetData    = generateShape(currentShape);
+const currentPos  = new Float32Array(targetData); // start already in shape
+
+const geometry = new THREE.BufferGeometry();
+geometry.setAttribute('position', new THREE.BufferAttribute(currentPos, 3));
+
+const material = new THREE.PointsMaterial({
+  color:           0xffdf7e,
+  size:            0.06,
+  sizeAttenuation: true,
+  blending:        THREE.AdditiveBlending,
+  depthWrite:      false,
+  transparent:     true,
+});
+
+const points = new THREE.Points(geometry, material);
+scene.add(points);
+
+function changeShape(shape) {
+  currentShape = shape;
+  targetData   = generateShape(shape);
+}
+
+// ══════════════════════════════════════════════════════════════════
+//  Animation loop
+// ══════════════════════════════════════════════════════════════════
+const clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);
+
+  const time = clock.getElapsedTime();
+  const posAttr = geometry.attributes.position;
+
+  for (let i = 0; i < COUNT; i++) {
+    const i3 = i * 3;
+
+    // Target position from current shape
+    let tx = targetData[i3];
+    let ty = targetData[i3 + 1];
+    let tz = targetData[i3 + 2];
+
+    // Apply manual rotation angle (Y-axis)
+    if (rotationAngle !== 0) {
+      const cos  = Math.cos(rotationAngle);
+      const sin  = Math.sin(rotationAngle);
+      const newX = tx * cos - tz * sin;
+      const newZ = tx * sin + tz * cos;
+      tx = newX;
+      tz = newZ;
+    }
+
+    // Hand repulsion
+    if (handPos) {
+      const hx = (handPos.x - 0.5) * 15;
+      const hy = (0.5 - handPos.y) * 15;
+
+      const dx = hx - posAttr.array[i3];
+      const dy = hy - posAttr.array[i3 + 1];
+      const dz =    - posAttr.array[i3 + 2];
+      const dist = Math.sqrt(dx*dx + dy*dy + dz*dz);
+      const radius = 4.0;
+
+      if (dist < radius) {
+        const force  = (radius - dist) / radius;
+        const push   = force * 1.2;
+        const nx = dist > 0 ? dx / dist : 0;
+        const ny = dist > 0 ? dy / dist : 0;
+        const nz = dist > 0 ? dz / dist : 0;
+        tx += nx * push;
+        ty += ny * push;
+        tz += nz * push + Math.sin(time * 3 + i * 0.1) * 0.3;
+      }
+    }
+
+    // Smooth lerp toward target
+    posAttr.array[i3]     += (tx - posAttr.array[i3])     * 0.08;
+    posAttr.array[i3 + 1] += (ty - posAttr.array[i3 + 1]) * 0.08;
+    posAttr.array[i3 + 2] += (tz - posAttr.array[i3 + 2]) * 0.08;
+  }
+  posAttr.needsUpdate = true;
+
+  // Slow auto-rotation
+  points.rotation.y += 0.0005;
+
+  // Smooth camera zoom
+  currentZoom += (targetZoom - currentZoom) * 0.1;
+  camera.position.z = currentZoom;
+
+  renderer.render(scene, camera);
+}
+
+animate();
+
+// ══════════════════════════════════════════════════════════════════
+//  UI helpers
+// ══════════════════════════════════════════════════════════════════
+const statusPanel  = document.getElementById('status-panel');
+const statusTitle  = document.getElementById('status-title');
+const coordLine    = document.getElementById('coord-line');
+const handHint     = document.getElementById('hand-hint');
+const fingerDot    = document.getElementById('finger-dot');
+const debugVideo   = document.getElementById('debug-video');
+const debugBtn     = document.getElementById('debug-btn');
+
+function setStatus(msg, detected = false) {
+  statusTitle.textContent = (detected ? '✓  ' : '○  ') + msg;
+  statusPanel.classList.toggle('detected', detected);
+}
+
+function updateFingerDot(pos) {
+  if (pos) {
+    fingerDot.style.display = 'block';
+    fingerDot.style.left    = `${pos.x * 100}%`;
+    fingerDot.style.top     = `${pos.y * 100}%`;
+    coordLine.style.display = 'block';
+    coordLine.textContent   = `Coord: X ${pos.x.toFixed(3)}  Y ${pos.y.toFixed(3)}`;
+    handHint.style.display  = 'block';
+  } else {
+    fingerDot.style.display = 'none';
+    coordLine.style.display = 'none';
+    handHint.style.display  = 'none';
+  }
+}
+
+// ── Shape buttons ─────────────────────────────────────────────────
+document.querySelectorAll('.shape-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.shape-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    changeShape(btn.dataset.shape);
+  });
+});
+
+// ── Zoom buttons ──────────────────────────────────────────────────
+document.getElementById('zoom-out').addEventListener('click', () => {
+  targetZoom = Math.max(5, targetZoom - 2);
+});
+document.getElementById('zoom-in').addEventListener('click', () => {
+  targetZoom = Math.min(30, targetZoom + 2);
+});
+
+// ── Rotation buttons ──────────────────────────────────────────────
+document.getElementById('rot-left').addEventListener('click', () => {
+  rotationAngle -= 0.2;
+});
+document.getElementById('rot-right').addEventListener('click', () => {
+  rotationAngle += 0.2;
+});
+
+// ── Scroll to zoom ────────────────────────────────────────────────
+window.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const delta = e.deltaY > 0 ? 1.5 : -1.5;
+  targetZoom  = Math.max(5, Math.min(30, targetZoom + delta));
+}, { passive: false });
+
+// ── Debug video toggle ────────────────────────────────────────────
+debugBtn.addEventListener('click', () => {
+  const visible = debugVideo.style.display === 'block';
+  debugVideo.style.display = visible ? 'none' : 'block';
+  debugBtn.textContent     = visible ? 'Mostrar câmera' : 'Ocultar câmera';
+  debugBtn.classList.toggle('active', !visible);
+});
+
+// ══════════════════════════════════════════════════════════════════
+//  MediaPipe hand tracking
+// ══════════════════════════════════════════════════════════════════
+async function initHandTracking() {
+  if (typeof window.Camera === 'undefined' || typeof window.Hands === 'undefined') {
+    setStatus('Aguardando MediaPipe...');
+    setTimeout(initHandTracking, 500);
+    return;
+  }
+
+  if (!navigator.mediaDevices?.getUserMedia) {
+    setStatus('Câmera não suportada neste navegador');
+    return;
+  }
+
+  setStatus('Solicitando acesso à câmera...');
+
+  try {
+    // Acordar o dispositivo de câmera
+    const probe = await navigator.mediaDevices.getUserMedia({ video: true });
+    probe.getTracks().forEach(t => t.stop());
+  } catch (err) {
+    setStatus(`Câmera bloqueada: ${err.message}`);
+    return;
+  }
+
+  setStatus('Inicializando MediaPipe...');
+
+  const hands = new window.Hands({
+    locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`,
+  });
+
+  hands.setOptions({
+    maxNumHands:            1,
+    modelComplexity:        1,
+    minDetectionConfidence: 0.2,
+    minTrackingConfidence:  0.2,
+  });
+
+  hands.onResults(res => {
+    if (res?.multiHandLandmarks?.length > 0) {
+      const lm    = res.multiHandLandmarks[0];
+      const index = lm[8];
+
+      if (index && !isNaN(index.x) && !isNaN(index.y)) {
+        handPos     = { x: index.x, y: index.y };
+        handDetected = true;
+        setStatus('Mão detectada ✓', true);
+        updateFingerDot(handPos);
+
+        // ── Pinch-to-zoom ────────────────────────────────────────
+        const thumb = lm[4];
+        if (thumb) {
+          const pinch = Math.hypot(thumb.x - index.x, thumb.y - index.y);
+          if (prevPinchDist !== null) {
+            const delta = prevPinchDist - pinch;
+            if (Math.abs(delta) > 0.015) {
+              targetZoom = Math.max(5, Math.min(30, targetZoom + delta * 40));
+            }
+          }
+          prevPinchDist = pinch;
+        }
+
+        // ── Swipe rotation ───────────────────────────────────────
+        if (prevHandX !== null) {
+          const dx = index.x - prevHandX;
+          if (Math.abs(dx) > 0.005) rotationAngle += dx * 2;
+        }
+        prevHandX = index.x;
+      }
+    } else {
+      handPos      = null;
+      handDetected = false;
+      prevPinchDist = null;
+      prevHandX     = null;
+      setStatus('Câmera ativa — mostre sua mão');
+      updateFingerDot(null);
+    }
+  });
+
+  const video = debugVideo; // reuse the debug video element as MediaPipe source
+  setStatus('Iniciando câmera...');
+
+  try {
+    const cam = new window.Camera(video, {
+      onFrame: async () => {
+        if (video.readyState === 4 && video.videoWidth > 0) {
+          await hands.send({ image: video });
+        }
+      },
+      width: 640, height: 480,
+    });
+    cam.start();
+    setStatus('Câmera conectada — mostre sua mão');
+  } catch (err) {
+    setStatus(`Erro ao iniciar câmera: ${err.message}`);
+  }
+}
+
+// Wait a tick for CDN scripts to finish executing, then init
+setTimeout(initHandTracking, 300);
+
+</script>
+</body>
+</html>
